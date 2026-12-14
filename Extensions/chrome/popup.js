@@ -22,6 +22,12 @@ async function main() {
   const res = await chrome.runtime.sendMessage({ type: "list", tabId: tab.id });
   $("warn").style.display = res.ping && res.ping.ok ? "none" : "block";
   $("empty").hidden = res.items.length > 0;
+  const st = res.stats || {};
+  if (st.ytTotal) {
+    // Diagnostics: how many YouTube stream requests the extension has seen on this tab.
+    $("diag").hidden = false;
+    $("diag").textContent = `YouTube: thấy ${st.ytTotal} request (GET ${st.ytGET || 0}, POST ${st.ytPOST || 0})`;
+  }
 
   for (const item of res.items) {
     const row = document.createElement("div");
@@ -32,18 +38,26 @@ async function main() {
     url.className = "url"; url.textContent = nameOf(item.url); url.title = item.url;
     const sub = document.createElement("div");
     sub.className = "sub";
-    const label = { hls: "HLS (.m3u8)", dash: "DASH (chưa hỗ trợ tải)", file: "Tệp" }[item.kind] || item.kind;
+    let label = { hls: "HLS (.m3u8)", dash: "DASH (chưa hỗ trợ tải)", file: "Tệp" }[item.kind] || item.kind;
+    if (item.kind === "yt") {
+      const what = item.media === "audio" ? "Âm thanh" : item.media === "video" ? "Video (không có tiếng)" : "Luồng";
+      label = `YouTube · ${what} ${item.label || ""}`.trim();
+      if (item.sabr) label += " · giao thức SABR, chưa tải được";
+    }
     sub.textContent = [label, human(item.size)].filter(Boolean).join(" · ");
     meta.append(url, sub);
     const btn = document.createElement("button");
     btn.textContent = "Tải";
-    btn.disabled = item.kind === "dash";
+    btn.disabled = item.kind === "dash" || item.sabr;
+    const ext = /webm/.test(item.mime || "") ? "webm" : item.media === "audio" ? "m4a" : "mp4";
+    const title = (tab.title || "video").replace(/ - YouTube$/, "").slice(0, 80).replace(/[\\/:*?"<>|]/g, "_");
     btn.onclick = async () => {
       btn.disabled = true;
       const r = await chrome.runtime.sendMessage({
         type: "download", url: item.url, kind: item.kind, pageURL: tab.url,
         // Stream playlists have no useful file name, so use the page title; plain files keep the server's name.
-        fileName: item.kind === "hls" ? (tab.title || "").slice(0, 80).replace(/[\\/:*?"<>|]/g, "_") : undefined,
+        fileName: item.kind === "yt" ? `${title} (${item.media === "audio" ? "audio" : item.label || "video"}).${ext}`
+          : item.kind === "hls" ? (tab.title || "").slice(0, 80).replace(/[\\/:*?"<>|]/g, "_") : undefined,
       });
       btn.textContent = r && r.ok ? "Đã gửi" : "Lỗi";
     };

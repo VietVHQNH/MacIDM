@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lướt - Trình tải video",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Bắt link và video (MP4, HLS .m3u8/.ts) và gửi sang app Lướt để tải tăng tốc.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjdVGIW2waGOZn+krYKoW1e+mXF7/6N73pxTsmWOCinaoLt3So4pMew2IxfGLaUJb5oAEY0MQxUEKZTI7/Y6JLA9hOLZpDsD3OHLaDKKgUcGQfmQEpilmPJUCyPrcOmJ5LmgGpkJ4TyY026lz5jgUqGLiLSrv8uSMWDRcTQQsNufqHAMnRKZ6jdMTM1f9D4cLHnVsGHlyTBi7ycRs2laMUlK29mhF3Sr+RQakHVmWbIDu+Igk5qbF1m0AxET3I+n1Ff7E/rD/ee/8w4Iz10Rzjoh08/UdviBY/G3JObdavBldND3SCFird5ZjbcPXmzlPz99nyh4hzee5CLe1nWdBhwIDAQAB",
   "minimum_chrome_version": "110",
