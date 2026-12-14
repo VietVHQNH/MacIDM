@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px -apple-system, system-ui, sans-serif; width: 380px; margin: 0; padding: 10px; }
+  h1 { font-size: 14px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+  .item { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid #8884; }
+  .meta { flex: 1; min-width: 0; }
+  .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { color: #888; font-size: 11px; }
+  button { border: 0; border-radius: 6px; background: #2f6fed; color: #fff; padding: 5px 10px; cursor: pointer; }
+  button:disabled { background: #888; }
+  #warn { background: #f9dca4; color: #5a3b00; padding: 6px 8px; border-radius: 6px; margin-bottom: 8px; display: none; }
+  #empty { color: #888; padding: 12px 0; text-align: center; }
+  label { font-size: 12px; font-weight: normal; }
+</style>
+</head>
+<body>
+  <h1>Lướt <label><input type="checkbox" id="takeover"> Tự bắt tải xuống</label></h1>
+  <div id="warn">Chưa kết nối được app Lướt. Hãy cài app (xem hướng dẫn) rồi mở lại.</div>
+  <div id="list"></div>
+  <div id="empty" hidden>Chưa thấy video nào. Hãy phát video trên trang rồi mở lại.</div>
+  <script src="popup.js"></script>
+</body>
+</html>

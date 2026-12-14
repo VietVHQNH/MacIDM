@@ -5,6 +5,49 @@ import LuotCore
 // Ctrl+C pauses and saves progress; run the same command again to resume.
 
 var args = Array(CommandLine.arguments.dropFirst())
+
+if args.first == "serve" {
+    // Runs jobs queued by the browser extension. Stop with Ctrl+C.
+    args.removeFirst()
+    var dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    var jobsRoot = JobQueue.defaultRoot
+    var once = false
+    while !args.isEmpty {
+        switch args.removeFirst() {
+        case "-o": dir = URL(fileURLWithPath: args.removeFirst())
+        case "--jobs": jobsRoot = URL(fileURLWithPath: args.removeFirst())
+        case "--once": once = true   // exit when the queue is empty (for tests)
+        default: break
+        }
+    }
+    let queue = JobQueue(root: jobsRoot)
+    Task {
+        print("Đang chờ việc từ trình duyệt, lưu vào \(dir.path)")
+        while true {
+            guard let job = queue.nextJob() else {
+                if once { exit(0) }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                continue
+            }
+            try? queue.setStatus(JobStatus(id: job.id, state: .running, progress: 0))
+            print("Tải: \(job.url.absoluteString)")
+            do {
+                let out = try await JobRunner.run(job, into: dir) { p in
+                    try? queue.setStatus(JobStatus(id: job.id, state: .running, progress: p))
+                }
+                try? queue.setStatus(JobStatus(id: job.id, state: .done, progress: 1, outputPath: out.path))
+                print("Xong: \(out.path)")
+            } catch {
+                try? queue.setStatus(JobStatus(id: job.id, state: .failed, message: "\(error)"))
+                print("Lỗi: \(error)")
+            }
+            queue.finish(job)
+        }
+    }
+    dispatchMain()
+}
+
 var options = DownloadOptions()
 var outDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 var urlString: String?
