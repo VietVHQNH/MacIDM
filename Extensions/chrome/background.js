@@ -135,7 +135,8 @@ async function sendToLuot({ url, kind, fileName, pageURL, userAgent }) {
   const cookie = await cookieHeader(url);
   if (cookie) headers.Cookie = cookie;
   headers["User-Agent"] = userAgent || navigator.userAgent;
-  return callHost({ action: "download", url, kind: kind === "hls" ? "hls" : "file", fileName, pageURL, headers });
+  // HLS: carry on when a few segments are gone from the server (the app reports how many).
+  return callHost({ action: "download", url, kind: kind === "hls" ? "hls" : "file", fileName, pageURL, headers, skipMissing: kind === "hls" });
 }
 
 // Popup API.

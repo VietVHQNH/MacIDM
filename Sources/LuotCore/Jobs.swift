@@ -12,9 +12,13 @@ public struct DownloadJob: Codable, Equatable, Sendable {
     /// Page the link was found on, used as the Referer.
     public var pageURL: URL?
     public var createdAt: Date
+    /// HLS only: carry on when some segments are missing on the server (404/410).
+    public var skipMissing: Bool?
 
     public init(id: String = UUID().uuidString, url: URL, kind: Kind? = nil, fileName: String? = nil,
-                headers: [String: String] = [:], pageURL: URL? = nil, createdAt: Date = Date()) {
+                headers: [String: String] = [:], pageURL: URL? = nil, createdAt: Date = Date(),
+                skipMissing: Bool? = nil) {
+        self.skipMissing = skipMissing
         self.id = id
         self.url = url
         self.kind = kind ?? (url.path.lowercased().hasSuffix(".m3u8") ? .hls : .file)
@@ -111,17 +115,23 @@ public struct JobQueue: Sendable {
 
 /// Runs a job to completion with the right engine. Returns the output file.
 public enum JobRunner {
+    /// `onWarning` receives a message such as "thiếu 14/775 mảnh" when a download finished with gaps.
     public static func run(_ job: DownloadJob, into directory: URL, connections: Int = 8,
+                           onWarning: (@Sendable (String) -> Void)? = nil,
                            onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
         switch job.kind {
         case .hls:
             let hls = HLSDownloader(playlistURL: job.url, directory: directory,
                                     headers: job.requestHeaders, concurrency: connections)
+            hls.skipMissing = job.skipMissing ?? false
             let (media, _) = try await hls.mediaPlaylist(variant: 0)
             let name = job.fileName ?? job.url.deletingPathExtension().lastPathComponent
-            return try await hls.download(media, fileName: name) { p in
+            let out = try await hls.download(media, fileName: name) { p in
                 onProgress?(Double(p.completedSegments) / Double(max(1, p.totalSegments)))
             }
+            let missing = hls.missingSegments
+            if !missing.isEmpty { onWarning?("thiếu \(missing.count)/\(media.segments.count) mảnh (server trả 404), video có đoạn bị nhảy") }
+            return out
         case .file:
             var opts = DownloadOptions()
             opts.maxConnections = connections

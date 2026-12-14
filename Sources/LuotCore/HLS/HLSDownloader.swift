@@ -36,6 +36,12 @@ public final class HLSDownloader: @unchecked Sendable {
     public var headers: [String: String]
     public var concurrency: Int
     public var maxRetries: Int
+    /// When true, segments the server answers 404/410 for are skipped instead of failing the whole
+    /// download. The output then has a gap there; `missingSegments` lists them (0-based).
+    public var skipMissing = false
+    private let missingLock = NSLock()
+    private var _missing: [Int] = []
+    public var missingSegments: [Int] { missingLock.lock(); defer { missingLock.unlock() }; return _missing.sorted() }
     private let session: URLSession
 
     public init(playlistURL: URL, directory: URL, headers: [String: String] = [:],
@@ -113,7 +119,11 @@ public final class HLSDownloader: @unchecked Sendable {
             initURL = dest
         }
 
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        // Children never throw: a throwing child would cancel its siblings, and cancelling an in-flight
+        // URLSession request can hang on Linux. Instead the first error is kept, no new segments start,
+        // and the error is rethrown once the running ones have finished.
+        let failure = FailureBox()
+        await withTaskGroup(of: Void.self) { group in
             var next = 0
             let todo = playlist.segments.indices.filter { !fm.fileExists(atPath: partFor($0).path) }
             func launch() {
@@ -123,7 +133,17 @@ public final class HLSDownloader: @unchecked Sendable {
                 let seg = playlist.segments[idx]
                 let dest = partFor(idx)
                 group.addTask { [self] in
-                    var data = try await self.fetchWithRetry(seg.url, range: seg.byteRange)
+                  do {
+                    var data: Data
+                    do {
+                        data = try await self.fetchWithRetry(seg.url, range: seg.byteRange)
+                    } catch HLSError.http(let code, _) where self.skipMissing && (code == 404 || code == 410) {
+                        self.recordMissing(idx)
+                        try Data().write(to: dest, options: .atomic)
+                        await counter.add(bytes: 0, segmentDone: true)
+                        progress?(await counter.snapshot())
+                        return
+                    }
                     if let key = seg.key, key.method == "AES-128" {
                         let keyBytes = try await keys.key(for: key, using: self)
                         let iv = key.iv.map { Self.padIV($0) } ?? Self.ivFromSequence(seg.sequence)
@@ -136,11 +156,15 @@ public final class HLSDownloader: @unchecked Sendable {
                     try data.write(to: dest, options: .atomic)
                     await counter.add(bytes: Int64(data.count), segmentDone: true)
                     progress?(await counter.snapshot())
+                  } catch {
+                    failure.set(error)
+                  }
                 }
             }
             for _ in 0..<min(concurrency, todo.count) { launch() }
-            while try await group.next() != nil { launch() }
+            while await group.next() != nil { if failure.error == nil { launch() } }
         }
+        if let e = failure.error { throw e }
 
         // Join in order.
         let ext = playlist.initSection != nil ? "mp4" : "ts"
@@ -171,6 +195,12 @@ public final class HLSDownloader: @unchecked Sendable {
         return dest
     }
 
+    private func recordMissing(_ idx: Int) {
+        missingLock.lock()
+        _missing.append(idx)
+        missingLock.unlock()
+    }
+
     // MARK: Networking
 
     func fetchWithRetry(_ url: URL, range: (length: Int64, offset: Int64?)?) async throws -> Data {
@@ -180,6 +210,8 @@ public final class HLSDownloader: @unchecked Sendable {
                 return try await fetch(url, range: range)
             } catch {
                 attempt += 1
+                // A definite "not there" will not change on retry.
+                if case HLSError.http(let code, _) = error, code == 404 || code == 410 || code == 403 { throw error }
                 if attempt > maxRetries || error is CancellationError { throw error }
                 try await Task.sleep(nanoseconds: UInt64(min(pow(2.0, Double(attempt - 1)), 15) * 1_000_000_000))
             }
@@ -216,6 +248,13 @@ public final class HLSDownloader: @unchecked Sendable {
     static func padIV(_ iv: [UInt8]) -> [UInt8] {
         iv.count >= 16 ? Array(iv.suffix(16)) : [UInt8](repeating: 0, count: 16 - iv.count) + iv
     }
+}
+
+private final class FailureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: Error?
+    func set(_ e: Error) { lock.lock(); if first == nil { first = e }; lock.unlock() }
+    var error: Error? { lock.lock(); defer { lock.unlock() }; return first }
 }
 
 private actor Counter {

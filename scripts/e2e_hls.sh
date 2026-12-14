@@ -53,3 +53,12 @@ rm -f "$WORK/out"/*
 "$BIN" http://127.0.0.1:8766/master.m3u8 -o "$WORK/out" | tail -1
 check "$WORK/out/master.ts" "$WORK/expected.enc"
 [ -z "$(ls -a "$WORK/out" | grep '\.hls')" ] && echo "  đã dọn file tạm"
+echo "== Thiếu mảnh trên server (404): mặc định thất bại, --skip-missing thì bỏ qua và báo"
+mkdir -p "$S/gap"
+{ echo "#EXTM3U"; for i in $(seq 0 $((N-1))); do printf '#EXTINF:4.0,\nseg%d.ts\n' $i; [ $i -ne 7 ] && cp "$S/clear/seg$i.ts" "$S/gap/seg$i.ts"; done; echo "#EXT-X-ENDLIST"; } > "$S/gap/index.m3u8"
+rm -f "$WORK/out"/*
+OUT=$("$BIN" http://127.0.0.1:8766/gap/index.m3u8 -o "$WORK/out" | tr '\r' '\n' || true)
+echo "$OUT" | grep -aq "Lỗi" && echo "  mặc định báo lỗi" || { echo "  KHÔNG báo lỗi"; exit 1; }
+"$BIN" http://127.0.0.1:8766/gap/index.m3u8 -o "$WORK/out" --skip-missing | tr '\r' '\n' | grep -a "Cảnh báo" | head -1
+EXPECT=$(( $(stat -c %s "$WORK/expected.clear") - $(stat -c %s "$WORK/seg7.ts") ))
+[ "$(stat -c %s "$WORK/out/index.ts")" = "$EXPECT" ] && echo "  file có kích thước đúng (thiếu đúng 1 mảnh)" || { echo "  kích thước SAI"; exit 1; }

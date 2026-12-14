@@ -4,6 +4,13 @@ import LuotCore
 // Usage: luot <url> [-o dir] [-n connections] [-l bytesPerSecond] [-H "Name: value"]...
 // Ctrl+C pauses and saves progress; run the same command again to resume.
 
+final class WarningBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text: String?
+    func set(_ s: String) { lock.lock(); text = s; lock.unlock() }
+    var value: String? { lock.lock(); defer { lock.unlock() }; return text }
+}
+
 var args = Array(CommandLine.arguments.dropFirst())
 
 if args.first == "serve" {
@@ -33,10 +40,12 @@ if args.first == "serve" {
             try? queue.setStatus(JobStatus(id: job.id, state: .running, progress: 0))
             print("Tải: \(job.url.absoluteString)")
             do {
-                let out = try await JobRunner.run(job, into: dir) { p in
+                let warning = WarningBox()
+                let out = try await JobRunner.run(job, into: dir, onWarning: { warning.set($0) }) { p in
                     try? queue.setStatus(JobStatus(id: job.id, state: .running, progress: p))
                 }
-                try? queue.setStatus(JobStatus(id: job.id, state: .done, progress: 1, outputPath: out.path))
+                try? queue.setStatus(JobStatus(id: job.id, state: .done, message: warning.value, progress: 1, outputPath: out.path))
+                if let w = warning.value { print("Cảnh báo: \(w)") }
                 print("Xong: \(out.path)")
             } catch {
                 try? queue.setStatus(JobStatus(id: job.id, state: .failed, message: "\(error)"))
@@ -53,6 +62,7 @@ var outDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 var urlString: String?
 var variantIndex = 0
 var listVariants = false
+var skipMissing = false
 
 while !args.isEmpty {
     let a = args.removeFirst()
@@ -61,6 +71,7 @@ while !args.isEmpty {
     case "-n": options.maxConnections = Int(args.removeFirst()) ?? 8
     case "-v": variantIndex = Int(args.removeFirst()) ?? 0
     case "--list": listVariants = true
+    case "--skip-missing": skipMissing = true
     case "-l": options.speedLimit = Int64(args.removeFirst()) ?? 0
     case "-H":
         let h = args.removeFirst()
@@ -87,6 +98,7 @@ if url.path.lowercased().hasSuffix(".m3u8") {
     // HLS: pick a variant (0 = best quality), download segments in parallel and join them.
     let hls = HLSDownloader(playlistURL: url, directory: outDir, headers: options.headers,
                             concurrency: options.maxConnections)
+    hls.skipMissing = skipMissing
     Task {
         do {
             if listVariants, case .master(let vs) = try await hls.fetchPlaylist() {
@@ -103,6 +115,9 @@ if url.path.lowercased().hasSuffix(".m3u8") {
                 print(String(format: "\r%5.1f%%  %d/%d mảnh  %@   ", pct, p.completedSegments, p.totalSegments, human(p.downloadedBytes)),
                       terminator: "")
                 fflush(stdout)
+            }
+            if !hls.missingSegments.isEmpty {
+                print("\nCảnh báo: thiếu \(hls.missingSegments.count)/\(media.segments.count) mảnh (server trả 404), video có đoạn bị nhảy.")
             }
             print("\nXong: \(dest.path) trong \(String(format: "%.1f", Date().timeIntervalSince(start))) giây")
             exit(0)

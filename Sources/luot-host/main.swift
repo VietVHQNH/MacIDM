@@ -41,7 +41,8 @@ func handle(_ m: [String: Any]) -> [String: Any] {
         if let n = name { name = n.isEmpty ? nil : n }
         let job = DownloadJob(url: url, kind: kind, fileName: name,
                               headers: (m["headers"] as? [String: String]) ?? [:],
-                              pageURL: (m["pageURL"] as? String).flatMap(URL.init(string:)))
+                              pageURL: (m["pageURL"] as? String).flatMap(URL.init(string:)),
+                              skipMissing: m["skipMissing"] as? Bool)
         do {
             try queue.enqueue(job)
             return ["ok": true, "id": job.id]
