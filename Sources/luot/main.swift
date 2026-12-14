@@ -8,12 +8,16 @@ var args = Array(CommandLine.arguments.dropFirst())
 var options = DownloadOptions()
 var outDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 var urlString: String?
+var variantIndex = 0
+var listVariants = false
 
 while !args.isEmpty {
     let a = args.removeFirst()
     switch a {
     case "-o": outDir = URL(fileURLWithPath: args.removeFirst())
     case "-n": options.maxConnections = Int(args.removeFirst()) ?? 8
+    case "-v": variantIndex = Int(args.removeFirst()) ?? 0
+    case "--list": listVariants = true
     case "-l": options.speedLimit = Int64(args.removeFirst()) ?? 0
     case "-H":
         let h = args.removeFirst()
@@ -29,11 +33,42 @@ guard let urlString, let url = URL(string: urlString) else {
     exit(2)
 }
 
-func human(_ b: Int64) -> String {
+@Sendable func human(_ b: Int64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"]
     var v = Double(b), i = 0
     while v >= 1024, i < units.count - 1 { v /= 1024; i += 1 }
     return String(format: "%.1f %@", v, units[i])
+}
+
+if url.path.lowercased().hasSuffix(".m3u8") {
+    // HLS: pick a variant (0 = best quality), download segments in parallel and join them.
+    let hls = HLSDownloader(playlistURL: url, directory: outDir, headers: options.headers,
+                            concurrency: options.maxConnections)
+    Task {
+        do {
+            if listVariants, case .master(let vs) = try await hls.fetchPlaylist() {
+                for (i, v) in vs.enumerated() { print("\(i): \(v.label)") }
+                exit(0)
+            }
+            let (media, variant) = try await hls.mediaPlaylist(variant: variantIndex)
+            if let v = variant { print("Chất lượng: \(v.label)") }
+            print("\(media.segments.count) mảnh, \(Int(media.totalDuration)) giây")
+            let name = url.deletingPathExtension().lastPathComponent
+            let start = Date()
+            let dest = try await hls.download(media, fileName: name) { p in
+                let pct = Double(p.completedSegments) * 100 / Double(max(1, p.totalSegments))
+                print(String(format: "\r%5.1f%%  %d/%d mảnh  %@   ", pct, p.completedSegments, p.totalSegments, human(p.downloadedBytes)),
+                      terminator: "")
+                fflush(stdout)
+            }
+            print("\nXong: \(dest.path) trong \(String(format: "%.1f", Date().timeIntervalSince(start))) giây")
+            exit(0)
+        } catch {
+            print("\nLỗi: \(error)")
+            exit(1)
+        }
+    }
+    dispatchMain()
 }
 
 let engine = DownloadEngine(url: url, directory: outDir, options: options)
