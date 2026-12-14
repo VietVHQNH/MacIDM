@@ -1,0 +1,79 @@
+import Foundation
+import LuotCore
+
+// Usage: luot <url> [-o dir] [-n connections] [-l bytesPerSecond] [-H "Name: value"]...
+// Ctrl+C pauses and saves progress; run the same command again to resume.
+
+var args = Array(CommandLine.arguments.dropFirst())
+var options = DownloadOptions()
+var outDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+var urlString: String?
+
+while !args.isEmpty {
+    let a = args.removeFirst()
+    switch a {
+    case "-o": outDir = URL(fileURLWithPath: args.removeFirst())
+    case "-n": options.maxConnections = Int(args.removeFirst()) ?? 8
+    case "-l": options.speedLimit = Int64(args.removeFirst()) ?? 0
+    case "-H":
+        let h = args.removeFirst()
+        if let c = h.firstIndex(of: ":") {
+            options.headers[String(h[..<c])] = h[h.index(after: c)...].trimmingCharacters(in: .whitespaces)
+        }
+    default: urlString = a
+    }
+}
+
+guard let urlString, let url = URL(string: urlString) else {
+    FileHandle.standardError.write("Cách dùng: luot <url> [-o thư mục] [-n số kết nối] [-l byte/giây] [-H \"Tên: giá trị\"]\n".data(using: .utf8)!)
+    exit(2)
+}
+
+func human(_ b: Int64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    var v = Double(b), i = 0
+    while v >= 1024, i < units.count - 1 { v /= 1024; i += 1 }
+    return String(format: "%.1f %@", v, units[i])
+}
+
+let engine = DownloadEngine(url: url, directory: outDir, options: options)
+let started = Date()
+var lastBytes: Int64 = 0
+var lastTime = Date()
+var speed = 0.0
+
+engine.onUpdate = { snap in
+    switch snap.status {
+    case .downloading:
+        let now = Date()
+        let dt = now.timeIntervalSince(lastTime)
+        if dt > 0.5 {
+            speed = Double(snap.downloaded - lastBytes) / dt
+            lastBytes = snap.downloaded
+            lastTime = now
+        }
+        let total = snap.totalSize.map(human) ?? "?"
+        let pct = snap.totalSize.map { $0 > 0 ? Double(snap.downloaded) * 100 / Double($0) : 100 } ?? 0
+        print(String(format: "\r%5.1f%%  %@ / %@  %@/s  %d kết nối, %d đoạn   ", pct, human(snap.downloaded), total,
+                     human(Int64(speed)), snap.activeConnections, snap.segments.count), terminator: "")
+        fflush(stdout)
+    case .completed(let dest):
+        let secs = Date().timeIntervalSince(started)
+        print("\nXong: \(dest.path) (\(human(snap.downloaded)) trong \(String(format: "%.1f", secs)) giây)")
+        exit(0)
+    case .failed(let msg):
+        print("\nLỗi: \(msg)")
+        exit(1)
+    case .paused:
+        print("\nĐã tạm dừng, chạy lại lệnh để tải tiếp.")
+    default: break
+    }
+}
+
+signal(SIGINT, SIG_IGN)
+let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+sigint.setEventHandler { engine.pause { exit(130) } }
+sigint.resume()
+
+engine.start()
+dispatchMain()
