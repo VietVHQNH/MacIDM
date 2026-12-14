@@ -23,13 +23,19 @@ async function main() {
   $("warn").style.display = res.ping && res.ping.ok ? "none" : "block";
   $("empty").hidden = res.items.length > 0;
   const st = res.stats || {};
+  // YouTube's SABR streaming sends the stream choice in a POST body, so there is no link to capture.
+  const direct = res.items.filter((i) => !i.sabr);
+  if (res.items.length && !direct.length && res.items.every((i) => i.kind === "yt")) {
+    $("empty").hidden = false;
+    $("empty").textContent = "YouTube dùng giao thức SABR (không có link tải trực tiếp), nên extension chưa tải được video trên trang này.";
+  }
   if (st.ytTotal) {
     // Diagnostics: how many YouTube stream requests the extension has seen on this tab.
     $("diag").hidden = false;
     $("diag").textContent = `YouTube: thấy ${st.ytTotal} request (GET ${st.ytGET || 0}, POST ${st.ytPOST || 0})`;
   }
 
-  for (const item of res.items) {
+  for (const item of direct) {
     const row = document.createElement("div");
     row.className = "item";
     const meta = document.createElement("div");
